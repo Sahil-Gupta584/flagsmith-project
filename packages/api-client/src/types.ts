@@ -76,6 +76,38 @@ export interface Segment {
   project: number;
 }
 
+export interface ExperimentMetricDefinition {
+  version: number;
+  event: string;
+}
+
+export interface ExperimentMetricEntity {
+  id: number;
+  name: string;
+  description?: string | null;
+  aggregation: 'count' | 'sum' | 'mean' | 'occurrence';
+  direction: 'up' | 'down' | 'informational';
+  definition: ExperimentMetricDefinition;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreateExperimentMetricPayload {
+  name: string;
+  description?: string;
+  aggregation?: 'count' | 'sum' | 'mean' | 'occurrence';
+  direction?: 'up' | 'down' | 'informational';
+  definition: ExperimentMetricDefinition;
+}
+
+export interface UpdateExperimentMetricPayload {
+  name?: string;
+  description?: string;
+  aggregation?: 'count' | 'sum' | 'mean' | 'occurrence';
+  direction?: 'up' | 'down' | 'informational';
+  definition?: ExperimentMetricDefinition;
+}
+
 export interface FlagsmithClientOptions {
   apiKey: string;
   baseUrl?: string; // defaults to https://api.flagsmith.com/api/v1

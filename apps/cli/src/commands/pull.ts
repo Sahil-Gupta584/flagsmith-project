@@ -41,11 +41,18 @@ export async function pullCommand(options: PullCommandOptions = {}): Promise<voi
   const environments = await client.getEnvironments(projectId);
   const features = await client.getFeatures(projectId);
 
-  // Fetch feature states for all environments
+  // Fetch feature states and experiment metrics for all environments
   const statesByEnv = new Map<string, any[]>();
+  const metricsByEnv = new Map<string, any[]>();
   for (const env of environments) {
     const states = await client.getFeatureStates(env.api_key);
     statesByEnv.set(env.name, states);
+    try {
+      const metrics = await client.getExperimentMetrics(env.api_key);
+      metricsByEnv.set(env.name, metrics);
+    } catch {
+      // Metrics optional / permission check
+    }
   }
 
   // 1. Generate Manifest
@@ -54,7 +61,8 @@ export async function pullCommand(options: PullCommandOptions = {}): Promise<voi
     project.name,
     features,
     environments,
-    statesByEnv
+    statesByEnv,
+    metricsByEnv
   );
 
   await writeFlagsManifest(filePath, manifest);

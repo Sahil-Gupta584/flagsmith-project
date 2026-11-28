@@ -2,7 +2,13 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
-import { FlagsmithApiClient, type Environment } from '@repo/api-client';
+import {
+  DEFAULT_FLAGSMITH_API_URL,
+  FlagsmithApiClient,
+  normalizeFlagsmithApiUrl,
+  pingFlagsmithApi,
+  type Environment,
+} from '@repo/api-client';
 import {
   getTemplateFlags,
   writeFlagsManifest,
@@ -141,7 +147,7 @@ export async function initCommand(): Promise<void> {
     apiKey = keyInput as string;
   }
 
-  let apiUrl = process.env.FLAGSMITH_API_URL || 'https://api.flagsmith.com/api/v1';
+  let apiUrl = DEFAULT_FLAGSMITH_API_URL;
 
   const deploymentType = await p.select({
     message: 'Select Flagsmith deployment:',
@@ -165,16 +171,43 @@ export async function initCommand(): Promise<void> {
   }
 
   if (deploymentType === 'self-hosted') {
-    const urlInput = await p.text({
-      message: 'Enter your self-hosted Flagsmith API URL:',
-      placeholder: 'https://flags.mycompany.com/api/v1',
-      validate: (v) => (!v || !v.startsWith('http') ? 'Please enter a valid HTTP(S) URL' : undefined),
-    });
-    if (p.isCancel(urlInput)) {
-      p.cancel('Setup cancelled.');
-      process.exit(0);
+    while (true) {
+      const urlInput = await p.text({
+        message: 'Enter your self-hosted Flagsmith URL:',
+        placeholder: 'http://localhost:8000 or https://flags.mycompany.com',
+        validate: (v) => {
+          if (!v || !v.trim()) {
+            return 'Please enter your Flagsmith URL (e.g. http://localhost:8000)';
+          }
+          try {
+            normalizeFlagsmithApiUrl(v);
+            return undefined;
+          } catch {
+            return 'Please enter a valid HTTP(S) URL (e.g. http://localhost:8000 or https://flags.mycompany.com)';
+          }
+        },
+      });
+      if (p.isCancel(urlInput)) {
+        p.cancel('Setup cancelled.');
+        process.exit(0);
+      }
+
+      const candidateUrl = normalizeFlagsmithApiUrl(urlInput as string);
+      const pingSpinner = p.spinner();
+      pingSpinner.start(`Pinging Flagsmith API at ${candidateUrl}...`);
+      const ping = await pingFlagsmithApi(candidateUrl);
+
+      if (ping.ok) {
+        apiUrl = candidateUrl;
+        pingSpinner.stop(
+          `Connected to Flagsmith API (${apiUrl}${ping.version ? `, v${ping.version}` : ''}).`
+        );
+        break;
+      }
+
+      pingSpinner.stop(pc.red(`Could not verify Flagsmith API at ${candidateUrl}.`));
+      p.log.error(pc.red(ping.reason || 'Endpoint is unreachable or not a Flagsmith instance.'));
     }
-    apiUrl = (urlInput as string).trim().replace(/\/+$/, '');
   }
 
   const s = p.spinner();

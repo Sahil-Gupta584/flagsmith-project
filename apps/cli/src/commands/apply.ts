@@ -38,14 +38,22 @@ export async function applyCommand(options: ApplyCommandOptions = {}): Promise<v
   const features = await client.getFeatures(projectId);
 
   const statesByEnv = new Map<string, any[]>();
+  const metricsByEnv = new Map<string, any[]>();
   for (const env of environments) {
     const states = await client.getFeatureStates(env.api_key);
     statesByEnv.set(env.name, states);
+    try {
+      const metrics = await client.getExperimentMetrics(env.api_key);
+      metricsByEnv.set(env.name, metrics);
+    } catch {
+      // Metrics optional / permission check
+    }
   }
 
   // 1. Compute Plan (Directly compares flagsmith.yaml vs live Flagsmith state)
   const plan = computePlan(manifest, features, environments, statesByEnv, {
     prune: options.prune,
+    remoteMetricsByEnv: metricsByEnv,
   });
 
   formatPlan(plan);
@@ -114,6 +122,52 @@ export async function applyCommand(options: ApplyCommandOptions = {}): Promise<v
   for (const delAction of plan.deletions) {
     console.log(pc.dim(`  Deleting feature '${delAction.key}'...`));
     await client.deleteFeature(plan.projectId, delAction.featureId);
+  }
+
+  // (e) Create experiment metrics
+  for (const mCreate of plan.metricCreates) {
+    console.log(
+      pc.dim(`  Creating metric '${mCreate.metric.name}' in [${mCreate.environmentName}]...`)
+    );
+    try {
+      await client.createExperimentMetric(mCreate.environmentApiKey, {
+        name: mCreate.metric.name,
+        description: mCreate.metric.description,
+        aggregation: mCreate.metric.aggregation,
+        direction: mCreate.metric.direction,
+        definition: {
+          version: 1,
+          event: mCreate.metric.name,
+        },
+      });
+    } catch (err: any) {
+      console.warn(
+        pc.yellow(`  ⚠ Could not sync experiment metric '${mCreate.metric.name}' in [${mCreate.environmentName}]: ${err.message}`)
+      );
+    }
+  }
+
+  // (f) Update experiment metrics
+  for (const mUpdate of plan.metricUpdates) {
+    console.log(
+      pc.dim(`  Updating metric '${mUpdate.metric.name}' in [${mUpdate.environmentName}]...`)
+    );
+    try {
+      await client.updateExperimentMetric(mUpdate.environmentApiKey, mUpdate.metricId, {
+        name: mUpdate.metric.name,
+        description: mUpdate.metric.description,
+        aggregation: mUpdate.metric.aggregation,
+        direction: mUpdate.metric.direction,
+        definition: {
+          version: 1,
+          event: mUpdate.metric.name,
+        },
+      });
+    } catch (err: any) {
+      console.warn(
+        pc.yellow(`  ⚠ Could not update experiment metric '${mUpdate.metric.name}' in [${mUpdate.environmentName}]: ${err.message}`)
+      );
+    }
   }
 
   console.log(pc.green('\n✔ Reconciled successfully! Remote Flagsmith is now in sync with flagsmith.yaml'));

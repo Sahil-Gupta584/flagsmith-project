@@ -11,7 +11,7 @@
 * **Flagsmith YAML** brings the **Prisma / Drizzle CLI workflow** to Flagsmith:
   1. `fm pull` introspects your remote Flagsmith project into a clean `flagsmith.yaml`.
   2. `fm diff` previews changes and detects dashboard drift with colored terminal output.
-  3. `fm apply` safely reconciles desired state—prompting for resolution if someone altered flags in the UI out-of-band!
+  3. `fm apply` safely reconciles desired state—previewing drift before overwriting!
 
 ---
 
@@ -44,12 +44,30 @@ npm run test
 ### 3. Initialize your Project
 ```bash
 npm run fm -- init
+# Or link globally: npm link --workspace=apps/cli && fm init
 ```
 This wizard provides two paths:
 1. **🚀 Start from a Starter Template (Offline / Zero API key needed)**:
    Scaffold production-grade B2B SaaS, AI/LLM, or E-Commerce flag architectures directly into your repository.
 2. **🔗 Connect to a live Flagsmith project**:
    Authenticate via API key (SaaS or Self-Hosted) to introspect live flags or bind a remote project.
+
+### 4. Self-Hosted Flagsmith Support (Quick Judge Test)
+This repository includes the official Flagsmith [`docker-compose.yml`](docker-compose.yml) (with Postgres + Experimentation enabled) so you can spin up a local open-source Flagsmith instance and test `fm` in minutes:
+
+```bash
+# 1. Start local Flagsmith OSS stack (UI + API on http://localhost:8000)
+docker compose up -d
+
+# 2. Open http://localhost:8000, create an account/project, and create an API key
+#    (Organisation Settings -> API Keys), then copy .env.example -> .env
+cp .env.example .env
+```
+
+Or run `fm init` interactively, select **Self-Hosted**, and enter `http://localhost:8000/api/v1`.
+`fm` automatically targets your local instance and falls back to v1 feature state endpoints if v2 versioning (`/__future__`) is unavailable.
+
+> **Relationship to Official Flagsmith CLI:** `fm` (`@sahilgupta09/flagsmith`) is a standalone declarative YAML & GitOps workflow (`init`, `pull`, `diff`, `apply`, schema validation, experiment metrics) built over Flagsmith's REST API, designed to complement—and optionally integrate into—the official open-source Flagsmith CLI.
 
 ---
 

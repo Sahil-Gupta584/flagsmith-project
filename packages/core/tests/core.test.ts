@@ -8,7 +8,13 @@ import {
   serializeFlagsManifest,
   type FlagsManifest,
 } from '../src/index.js';
-import type { Environment, Feature, FeatureState } from '@repo/api-client';
+import {
+  normalizeFlagsmithApiUrl,
+  pingFlagsmithApi,
+  type Environment,
+  type Feature,
+  type FeatureState,
+} from '@repo/api-client';
 
 test('YAML Parser - validates correct manifest', () => {
   const yaml = `
@@ -531,3 +537,265 @@ test('Reconciler - environment value inherits flag value when omitted', () => {
     assert.equal(noPrunePlan.untracked.length, 1);
     assert.equal(noPrunePlan.untracked[0].key, 'stale_flag');
   });
+
+test('Reconciler - detects multivariate variant split change on existing feature', () => {
+  const manifest: FlagsManifest = {
+    version: 1,
+    project: { id: 100 },
+    flags: [
+      {
+        key: 'hero_headline',
+        description: 'Landing test',
+        type: 'MULTIVARIATE',
+        default_enabled: true,
+        value: 'Control',
+        variants: [
+          { value: 'Challenger A', percentage: 30 },
+        ],
+        environments: [],
+        archived: false,
+      },
+    ],
+  };
+
+  const remoteFeatures: Feature[] = [
+    {
+      id: 42,
+      name: 'hero_headline',
+      type: 'MULTIVARIATE',
+      default_enabled: true,
+      initial_value: 'Control',
+      description: 'Landing test',
+      is_archived: false,
+      multivariate_options: [
+        {
+          id: 901,
+          type: 'unicode',
+          string_value: 'Challenger A',
+          integer_value: null,
+          boolean_value: null,
+          default_percentage_allocation: 50,
+        },
+      ],
+    },
+  ];
+
+  const plan = computePlan(manifest, remoteFeatures, [], new Map());
+  assert.equal(plan.updates.length, 1);
+  assert.equal(plan.updates[0].key, 'hero_headline');
+  const mvChange = plan.updates[0].changes.find((c) => c.property === 'multivariate_options');
+  assert.ok(mvChange, 'Should record multivariate_options change');
+  assert.equal(plan.updates[0].payload.multivariate_options?.[0].default_percentage_allocation, 30);
+  assert.equal(plan.updates[0].payload.multivariate_options?.[0].id, 901, 'Should preserve existing option ID');
+});
+
+test('Reconciler - detects challenger variant added to existing multivariate feature', () => {
+  const manifest: FlagsManifest = {
+    version: 1,
+    project: { id: 100 },
+    flags: [
+      {
+        key: 'hero_headline',
+        description: 'Landing test',
+        type: 'MULTIVARIATE',
+        default_enabled: true,
+        value: 'Control',
+        variants: [
+          { value: 'Challenger A', percentage: 25 },
+          { value: 'Challenger B', percentage: 25 },
+        ],
+        environments: [],
+        archived: false,
+      },
+    ],
+  };
+
+  const remoteFeatures: Feature[] = [
+    {
+      id: 42,
+      name: 'hero_headline',
+      type: 'MULTIVARIATE',
+      default_enabled: true,
+      initial_value: 'Control',
+      description: 'Landing test',
+      is_archived: false,
+      multivariate_options: [
+        {
+          id: 901,
+          type: 'unicode',
+          string_value: 'Challenger A',
+          integer_value: null,
+          boolean_value: null,
+          default_percentage_allocation: 25,
+        },
+      ],
+    },
+  ];
+
+  const plan = computePlan(manifest, remoteFeatures, [], new Map());
+  assert.equal(plan.updates.length, 1);
+  assert.equal(plan.updates[0].payload.multivariate_options?.length, 2);
+  const newOpt = plan.updates[0].payload.multivariate_options?.find((o) => o.string_value === 'Challenger B');
+  assert.ok(newOpt, 'New challenger should be in payload');
+  assert.equal(newOpt?.id, undefined, 'New option should not have an existing id');
+});
+
+test('Reconciler - detects archived status change on existing feature', () => {
+  const manifest: FlagsManifest = {
+    version: 1,
+    project: { id: 100 },
+    flags: [
+      {
+        key: 'deprecated_flag',
+        description: '',
+        type: 'STANDARD',
+        default_enabled: false,
+        value: null,
+        variants: [],
+        environments: [],
+        archived: true,
+      },
+    ],
+  };
+
+  const remoteFeatures: Feature[] = [
+    {
+      id: 77,
+      name: 'deprecated_flag',
+      type: 'STANDARD',
+      default_enabled: false,
+      initial_value: null,
+      description: '',
+      is_archived: false,
+    },
+  ];
+
+  const plan = computePlan(manifest, remoteFeatures, [], new Map());
+  assert.equal(plan.updates.length, 1);
+  assert.equal(plan.updates[0].payload.is_archived, true);
+  const archiveChange = plan.updates[0].changes.find((c) => c.property === 'is_archived');
+  assert.deepEqual(archiveChange, { property: 'is_archived', from: false, to: true });
+});
+
+test('Reconciler - detects experiment metric creation and update across environments', () => {
+  const manifest: FlagsManifest = {
+    version: 1,
+    project: { id: 100 },
+    flags: [
+      {
+        key: 'pricing_experiment',
+        description: 'A/B test pricing',
+        type: 'MULTIVARIATE',
+        default_enabled: true,
+        value: 'control',
+        target_metric: {
+          name: 'signup_completed',
+          description: 'Visitor completed signup',
+          aggregation: 'occurrence',
+          direction: 'up',
+        },
+        variants: [
+          { value: 'variant_b', percentage: 50 },
+        ],
+        environments: [],
+        archived: false,
+      },
+    ],
+  };
+
+  const remoteEnvs: Environment[] = [
+    { id: 1, name: 'Production', api_key: 'prod_key', project: 100 },
+    { id: 2, name: 'Development', api_key: 'dev_key', project: 100 },
+  ];
+
+  // Production has existing metric with outdated direction 'down'
+  // Development has NO metrics yet
+  const remoteMetrics = new Map([
+    [
+      'Production',
+      [
+        {
+          id: 801,
+          name: 'signup_completed',
+          description: 'Visitor completed signup',
+          aggregation: 'occurrence' as const,
+          direction: 'down' as const,
+          definition: { version: 1, event: 'signup_completed' },
+        },
+      ],
+    ],
+    ['Development', []],
+  ]);
+
+  const plan = computePlan(manifest, [], remoteEnvs, new Map(), {
+    remoteMetricsByEnv: remoteMetrics,
+  });
+
+  // Development needs creation
+  assert.equal(plan.metricCreates.length, 1);
+  assert.equal(plan.metricCreates[0].environmentName, 'Development');
+  assert.equal(plan.metricCreates[0].metric.name, 'signup_completed');
+
+  // Production needs update (direction changed from down to up)
+  assert.equal(plan.metricUpdates.length, 1);
+  assert.equal(plan.metricUpdates[0].environmentName, 'Production');
+  assert.equal(plan.metricUpdates[0].metricId, 801);
+  assert.deepEqual(plan.metricUpdates[0].changes[0], {
+    property: 'direction',
+    from: 'down',
+    to: 'up',
+  });
+});
+
+test('API Client - normalizeFlagsmithApiUrl sanitizes domains, localhost, and /api/v1 suffixes', () => {
+  assert.equal(normalizeFlagsmithApiUrl(), 'https://api.flagsmith.com/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('   '), 'https://api.flagsmith.com/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('http://localhost:8000'), 'http://localhost:8000/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('http://localhost:8000/'), 'http://localhost:8000/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('localhost:8000'), 'http://localhost:8000/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('127.0.0.1:8000/api'), 'http://127.0.0.1:8000/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('flags.mycompany.com'), 'https://flags.mycompany.com/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('https://flags.mycompany.com/api/v1/'), 'https://flags.mycompany.com/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('https://flags.mycompany.com/subpath/'), 'https://flags.mycompany.com/subpath/api/v1');
+  assert.equal(normalizeFlagsmithApiUrl('https://flags.mycompany.com/subpath/api/v1'), 'https://flags.mycompany.com/subpath/api/v1');
+
+  assert.throws(() => normalizeFlagsmithApiUrl('ftp://flags.mycompany.com'));
+  assert.throws(() => normalizeFlagsmithApiUrl('not a url'));
+  assert.throws(() => normalizeFlagsmithApiUrl('abc'));
+});
+
+test('API Client - pingFlagsmithApi verifies Flagsmith headers/JSON and rejects non-Flagsmith endpoints', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ detail: 'Authentication credentials were not provided.' }), {
+        status: 401,
+        headers: {
+          'content-type': 'application/json',
+          'flagsmith-version': '2.295.2',
+        },
+      });
+    const okRes = await pingFlagsmithApi('http://localhost:8000');
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.url, 'http://localhost:8000/api/v1');
+    assert.equal(okRes.version, '2.295.2');
+
+    globalThis.fetch = async () =>
+      new Response('<html>Not Found</html>', {
+        status: 404,
+        headers: { 'content-type': 'text/html' },
+      });
+    const htmlRes = await pingFlagsmithApi('https://example.com');
+    assert.equal(htmlRes.ok, false);
+    assert.match(htmlRes.reason || '', /404/);
+
+    globalThis.fetch = async () => {
+      throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    };
+    const netRes = await pingFlagsmithApi('http://localhost:9999');
+    assert.equal(netRes.ok, false);
+    assert.match(netRes.reason || '', /ECONNREFUSED/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

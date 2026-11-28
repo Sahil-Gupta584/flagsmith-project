@@ -74,6 +74,44 @@ export function formatPlan(plan: ReconciliationPlan): void {
       console.log();
     }
 
+    // 6. Experiment Metrics Creates
+    if (plan.metricCreates && plan.metricCreates.length > 0) {
+      for (const mc of plan.metricCreates) {
+        console.log(
+          pc.green(
+            `  + [CREATE] Metric: ${pc.bold(mc.metric.name)} in environment ${pc.cyan(
+              `[${mc.environmentName}]`
+            )}`
+          )
+        );
+        console.log(pc.dim(`    Description:    ${mc.metric.description || '(none)'}`));
+        console.log(pc.dim(`    Aggregation:    ${mc.metric.aggregation || 'occurrence'}`));
+        console.log(pc.dim(`    Direction:      ${mc.metric.direction || 'up'}`));
+        console.log();
+      }
+    }
+
+    // 7. Experiment Metrics Updates
+    if (plan.metricUpdates && plan.metricUpdates.length > 0) {
+      for (const mu of plan.metricUpdates) {
+        console.log(
+          pc.yellow(
+            `  ~ [UPDATE] Metric: ${pc.bold(mu.metric.name)} in environment ${pc.cyan(
+              `[${mu.environmentName}]`
+            )}`
+          )
+        );
+        for (const change of mu.changes) {
+          console.log(
+            `    ${change.property}: ${pc.red(JSON.stringify(change.from))} ${pc.dim('->')} ${pc.green(
+              JSON.stringify(change.to)
+            )}`
+          );
+        }
+        console.log();
+      }
+    }
+
     // Summary footer
     console.log(pc.dim('--------------------------------------------------'));
     const parts = [
@@ -81,6 +119,12 @@ export function formatPlan(plan: ReconciliationPlan): void {
       pc.yellow(`${plan.summary.updateCount + plan.summary.envUpdateCount} to update`),
       pc.red(`${plan.summary.deleteCount} to delete`),
     ];
+    if (plan.summary.metricCreateCount > 0) {
+      parts.push(pc.green(`${plan.summary.metricCreateCount} metric(s) to create`));
+    }
+    if (plan.summary.metricUpdateCount > 0) {
+      parts.push(pc.yellow(`${plan.summary.metricUpdateCount} metric(s) to update`));
+    }
     if (plan.summary.untrackedCount > 0) {
       parts.push(pc.cyan(`${plan.summary.untrackedCount} untracked in dashboard`));
     }

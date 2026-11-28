@@ -1,14 +1,124 @@
 import type {
+  CreateExperimentMetricPayload,
   CreateFeaturePayload,
   Environment,
+  ExperimentMetricEntity,
   Feature,
   FeatureState,
   FlagsmithClientOptions,
   Project,
   Segment,
+  UpdateExperimentMetricPayload,
   UpdateFeaturePayload,
   UpdateFeatureStatePayload,
 } from './types.js';
+
+export const DEFAULT_FLAGSMITH_API_URL = 'https://api.flagsmith.com/api/v1';
+
+/**
+ * Normalizes and validates a user-supplied Flagsmith URL into the canonical `/api/v1` base URL.
+ * Accepts bare domains, localhost with ports, base URLs without `/api/v1`, or full `/api/v1` endpoints.
+ */
+export function normalizeFlagsmithApiUrl(rawUrl?: string): string {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return DEFAULT_FLAGSMITH_API_URL;
+  }
+
+  let candidate = trimmed;
+  const hasScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(candidate);
+  if (!hasScheme) {
+    if (/\s/.test(candidate)) {
+      throw new Error(`Invalid Flagsmith API URL: "${trimmed}"`);
+    }
+    const isLocalHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(candidate);
+    if (!isLocalHost && !candidate.includes('.') && !/:\d+(\/|$)/.test(candidate)) {
+      throw new Error(`Invalid Flagsmith API URL: "${trimmed}"`);
+    }
+    candidate = `${isLocalHost ? 'http' : 'https'}://${candidate}`;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error(`Invalid Flagsmith API URL: "${trimmed}"`);
+  }
+
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    throw new Error(`Flagsmith API URL must use http:// or https:// (received "${trimmed}")`);
+  }
+
+  let pathname = parsed.pathname.replace(/\/+$/, '');
+  if (!pathname || pathname === '/api') {
+    pathname = '/api/v1';
+  } else if (pathname.endsWith('/api')) {
+    pathname = `${pathname}/v1`;
+  } else if (!pathname.endsWith('/api/v1')) {
+    pathname = `${pathname}/api/v1`;
+  }
+
+  return `${parsed.origin}${pathname}`;
+}
+
+export interface PingResult {
+  ok: boolean;
+  url: string;
+  version?: string;
+  status?: number;
+  reason?: string;
+}
+
+/**
+ * Pings a Flagsmith API endpoint to confirm reachability and verify it is a Flagsmith server
+ * before saving credentials or running project introspection.
+ */
+export async function pingFlagsmithApi(rawUrl?: string, timeoutMs = 5000): Promise<PingResult> {
+  const apiUrl = normalizeFlagsmithApiUrl(rawUrl);
+  const probeUrl = `${apiUrl}/projects/`;
+
+  let response: Response;
+  try {
+    response = await fetch(probeUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: any) {
+    const causeMsg = err?.cause?.code || err?.message || 'network error';
+    return {
+      ok: false,
+      url: apiUrl,
+      reason: `Could not reach ${apiUrl} (${causeMsg}). Make sure Flagsmith is running.`,
+    };
+  }
+
+  const version = response.headers.get('flagsmith-version') ?? undefined;
+  const contentType = response.headers.get('content-type') || '';
+
+  if (version) {
+    return { ok: true, url: apiUrl, version, status: response.status };
+  }
+
+  // Fallback for proxies stripping Flagsmith-Version: accept JSON 200/401/403 from DRF projects endpoint
+  if ((response.status === 200 || response.status === 401 || response.status === 403) && contentType.includes('application/json')) {
+    try {
+      const body: any = await response.json();
+      if (Array.isArray(body) || Array.isArray(body?.results) || typeof body?.detail === 'string') {
+        return { ok: true, url: apiUrl, status: response.status };
+      }
+    } catch {
+      // Non-JSON body
+    }
+  }
+
+  return {
+    ok: false,
+    url: apiUrl,
+    status: response.status,
+    reason: `Endpoint did not respond like a Flagsmith API (HTTP ${response.status}${contentType ? `, ${contentType.split(';')[0]}` : ''}).`,
+  };
+}
 
 export class FlagsmithApiClient {
   private apiKey: string;
@@ -19,7 +129,7 @@ export class FlagsmithApiClient {
       throw new Error('Flagsmith API Key is required.');
     }
     this.apiKey = options.apiKey;
-    this.baseUrl = (options.baseUrl || 'https://api.flagsmith.com/api/v1').replace(/\/+$/, '');
+    this.baseUrl = normalizeFlagsmithApiUrl(options.baseUrl);
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}, overrideBaseUrl?: string): Promise<T> {
@@ -143,7 +253,9 @@ export class FlagsmithApiClient {
 
   /**
    * Updates an environment's feature state using the modern update-flag endpoint (__future__),
-   * which automatically handles v2 Feature Versioning environments and regular environments.
+   * which automatically handles v2 Feature Versioning environments.
+   * If the endpoint is not available (e.g. self-hosted OSS Flagsmith returning 404/405),
+   * it gracefully falls back to the standard v1 /environments/{env}/featurestates/ endpoint.
    */
   async updateEnvironmentFeature(
     environmentApiKey: string,
@@ -174,20 +286,83 @@ export class FlagsmithApiClient {
       },
     };
 
-    return this.request<any>(
-      `/environments/${environmentApiKey}/features/${featureId}/`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(updateBody),
-      },
-      futureBase
-    );
+    try {
+      return await this.request<any>(
+        `/environments/${environmentApiKey}/features/${featureId}/`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(updateBody),
+        },
+        futureBase
+      );
+    } catch (err: any) {
+      const errMsg = String(err?.message || '');
+      // If /__future__/ endpoint is not supported on this instance (e.g. self-hosted OSS returning 404/405),
+      // gracefully fall back to standard v1 /environments/{key}/featurestates/
+      if (errMsg.includes('404') || errMsg.includes('405') || errMsg.includes('Not Found')) {
+        const states = await this.getFeatureStates(environmentApiKey, featureId);
+        const state = states.find((s) => s.feature === featureId) || states[0];
+        if (state) {
+          const v1Payload: any = {
+            ...(payload.enabled !== undefined ? { enabled: payload.enabled } : {}),
+            ...(payload.value !== undefined
+              ? {
+                  integer_value: typeof payload.value === 'number' ? payload.value : null,
+                  boolean_value: typeof payload.value === 'boolean' ? payload.value : null,
+                  string_value: typeof payload.value === 'string' ? payload.value : null,
+                }
+              : {}),
+          };
+          return await this.request<any>(
+            `/environments/${environmentApiKey}/featurestates/${state.id}/`,
+            {
+              method: 'PATCH',
+              body: JSON.stringify(v1Payload),
+            }
+          );
+        }
+      }
+      throw err;
+    }
   }
 
   // --- Segments ---
 
   async getSegments(projectId: number): Promise<Segment[]> {
     return this.unwrapPaginated<Segment>(`/projects/${projectId}/segments/?page_size=999`);
+  }
+
+  // --- Experiment Metrics ---
+
+  async getExperimentMetrics(environmentApiKey: string): Promise<ExperimentMetricEntity[]> {
+    return this.unwrapPaginated<ExperimentMetricEntity>(`/environments/${environmentApiKey}/experiment-metrics/`);
+  }
+
+  async createExperimentMetric(
+    environmentApiKey: string,
+    payload: CreateExperimentMetricPayload
+  ): Promise<ExperimentMetricEntity> {
+    return this.request<ExperimentMetricEntity>(`/environments/${environmentApiKey}/experiment-metrics/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateExperimentMetric(
+    environmentApiKey: string,
+    metricId: number,
+    payload: UpdateExperimentMetricPayload
+  ): Promise<ExperimentMetricEntity> {
+    return this.request<ExperimentMetricEntity>(`/environments/${environmentApiKey}/experiment-metrics/${metricId}/`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteExperimentMetric(environmentApiKey: string, metricId: number): Promise<void> {
+    await this.request<void>(`/environments/${environmentApiKey}/experiment-metrics/${metricId}/`, {
+      method: 'DELETE',
+    });
   }
 }
 

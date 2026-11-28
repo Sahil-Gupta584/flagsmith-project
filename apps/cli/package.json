@@ -3,27 +3,36 @@
   "version": "0.1.0",
   "description": "Declarative GitOps and bi-directional synchronization CLI for Flagsmith",
   "bin": {
-    "fm": "./dist/index.js"
+    "fm": "dist/index.js"
   },
   "type": "module",
   "main": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc",
-    "dev": "tsc --watch",
+    "build": "tsc --noEmit && tsup",
+    "dev": "tsup --watch",
     "start": "node ./dist/index.js"
   },
   "dependencies": {
     "@clack/prompts": "^0.9.1",
-    "@repo/api-client": "*",
-    "@repo/core": "*",
     "commander": "^13.1.0",
     "dotenv": "^16.4.7",
-    "picocolors": "^1.1.1"
+    "picocolors": "^1.1.1",
+    "yaml": "^2.7.0",
+    "zod": "^3.24.2",
+    "zod-to-json-schema": "3.25.2"
   },
   "devDependencies": {
+    "@repo/api-client": "*",
+    "@repo/core": "*",
     "@repo/tsconfig": "*",
     "@types/node": "^22.13.1",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.3"
   }
 }
-
