@@ -4,6 +4,7 @@ import {
   computePlan,
   generateManifestFromRemote,
   getTemplateFlags,
+  mergeEnvContent,
   parseYamlContent,
   serializeFlagsManifest,
   type FlagsManifest,
@@ -798,4 +799,39 @@ test('API Client - pingFlagsmithApi verifies Flagsmith headers/JSON and rejects 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Env Helper - mergeEnvContent preserves unrelated vars and updates/appends Flagsmith keys', () => {
+  const existing = [
+    '# App config',
+    'DATABASE_URL=postgres://localhost/app',
+    'FLAGSMITH_API_KEY=old_key',
+    'STRIPE_SECRET=sk_test_123',
+    '',
+  ].join('\n');
+
+  const merged = mergeEnvContent(existing, {
+    FLAGSMITH_API_KEY: 'new_key',
+    FLAGSMITH_API_URL: 'http://localhost:8000/api/v1',
+    FLAGSMITH_PROJECT_ID: '1',
+  });
+
+  assert.equal(
+    merged,
+    [
+      '# App config',
+      'DATABASE_URL=postgres://localhost/app',
+      'FLAGSMITH_API_KEY=new_key',
+      'STRIPE_SECRET=sk_test_123',
+      'FLAGSMITH_API_URL=http://localhost:8000/api/v1',
+      'FLAGSMITH_PROJECT_ID=1',
+      '',
+    ].join('\n')
+  );
+
+  // Fresh file
+  assert.equal(
+    mergeEnvContent('', { FLAGSMITH_API_KEY: 'abc', FLAGSMITH_PROJECT_ID: '2' }),
+    'FLAGSMITH_API_KEY=abc\nFLAGSMITH_PROJECT_ID=2\n'
+  );
 });

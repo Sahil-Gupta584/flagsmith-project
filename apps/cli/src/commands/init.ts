@@ -1,5 +1,3 @@
-import * as fs from 'node:fs/promises';
-import * as path from 'node:path';
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
 import {
@@ -11,6 +9,7 @@ import {
 } from '@repo/api-client';
 import {
   getTemplateFlags,
+  upsertEnvFile,
   writeFlagsManifest,
   type FlagsManifest,
   type TemplateType,
@@ -326,13 +325,12 @@ export async function initCommand(): Promise<void> {
   });
 
   if (!p.isCancel(saveEnv) && saveEnv) {
-    const envLines = [
-      `FLAGSMITH_API_KEY=${apiKey}`,
-      `FLAGSMITH_API_URL=${apiUrl}`,
-      `FLAGSMITH_PROJECT_ID=${selectedProjectId}`,
-    ].join('\n');
-    await fs.writeFile('.env', envLines + '\n', 'utf-8');
-    p.log.success(pc.green('Saved .env file (ensure .env is in your .gitignore)'));
+    await upsertEnvFile('.env', {
+      FLAGSMITH_API_KEY: apiKey,
+      FLAGSMITH_API_URL: apiUrl,
+      FLAGSMITH_PROJECT_ID: String(selectedProjectId),
+    });
+    p.log.success(pc.green('Updated .env file (ensure .env is in your .gitignore)'));
   }
 
   p.outro(pc.bold(pc.cyan('Setup complete! Run "fm diff" to inspect or "fm apply" to sync.')));
