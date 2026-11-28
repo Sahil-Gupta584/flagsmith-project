@@ -132,7 +132,11 @@ export async function initCommand(): Promise<void> {
   // --------------------------------------------------------------------------
   let apiKey = process.env.FLAGSMITH_API_KEY;
   if (!apiKey) {
-    console.log(pc.dim('  🔑 Get your API key at: https://app.flagsmith.com/organisation/settings?tab=keys\n'));
+    console.log(
+      pc.dim(
+        '  🔑 Get your Organisation API Key at: https://app.flagsmith.com/organisation/settings?tab=keys\n     (Self-hosted: Organisation Settings -> API Keys — NOT Environment SDK Keys)\n'
+      )
+    );
 
     const keyInput = await p.password({
       message: 'Enter your Flagsmith Admin/Master API Key:',
@@ -198,7 +202,7 @@ export async function initCommand(): Promise<void> {
       const ping = await pingFlagsmithApi(candidateUrl);
 
       if (ping.ok) {
-        apiUrl = candidateUrl;
+        apiUrl = ping.url;
         pingSpinner.stop(
           `Connected to Flagsmith API (${apiUrl}${ping.version ? `, v${ping.version}` : ''}).`
         );

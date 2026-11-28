@@ -73,50 +73,66 @@ export interface PingResult {
  * Pings a Flagsmith API endpoint to confirm reachability and verify it is a Flagsmith server
  * before saving credentials or running project introspection.
  */
-export async function pingFlagsmithApi(rawUrl?: string, timeoutMs = 5000): Promise<PingResult> {
+export async function pingFlagsmithApi(rawUrl?: string, timeoutMs = 15000): Promise<PingResult> {
   const apiUrl = normalizeFlagsmithApiUrl(rawUrl);
-  const probeUrl = `${apiUrl}/projects/`;
+  const candidates = [apiUrl];
 
-  let response: Response;
-  try {
-    response = await fetch(probeUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err: any) {
-    const causeMsg = err?.cause?.code || err?.message || 'network error';
+  // On Windows + Docker Desktop, Node's fetch to `localhost` can stall on IPv6 ::1 forwarding;
+  // automatically fall back to 127.0.0.1 if `localhost` fails or times out.
+  const parsed = new URL(apiUrl);
+  if (parsed.hostname.toLowerCase() === 'localhost') {
+    const ipv4Url = new URL(apiUrl);
+    ipv4Url.hostname = '127.0.0.1';
+    candidates.push(ipv4Url.toString().replace(/\/+$/, ''));
+  }
+
+  let lastReason = '';
+  for (const candidateUrl of candidates) {
+    const probeUrl = `${candidateUrl}/projects/`;
+    let response: Response;
+    try {
+      response = await fetch(probeUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err: any) {
+      const causeMsg = err?.cause?.code || err?.message || 'network error';
+      lastReason = `Could not reach ${candidateUrl} (${causeMsg}). Make sure Flagsmith is running.`;
+      continue;
+    }
+
+    const version = response.headers.get('flagsmith-version') ?? undefined;
+    const contentType = response.headers.get('content-type') || '';
+
+    if (version) {
+      return { ok: true, url: candidateUrl, version, status: response.status };
+    }
+
+    // Fallback for proxies stripping Flagsmith-Version: accept JSON 200/401/403 from DRF projects endpoint
+    if ((response.status === 200 || response.status === 401 || response.status === 403) && contentType.includes('application/json')) {
+      try {
+        const body: any = await response.json();
+        if (Array.isArray(body) || Array.isArray(body?.results) || typeof body?.detail === 'string') {
+          return { ok: true, url: candidateUrl, status: response.status };
+        }
+      } catch {
+        // Non-JSON body
+      }
+    }
+
     return {
       ok: false,
-      url: apiUrl,
-      reason: `Could not reach ${apiUrl} (${causeMsg}). Make sure Flagsmith is running.`,
+      url: candidateUrl,
+      status: response.status,
+      reason: `Endpoint did not respond like a Flagsmith API (HTTP ${response.status}${contentType ? `, ${contentType.split(';')[0]}` : ''}).`,
     };
-  }
-
-  const version = response.headers.get('flagsmith-version') ?? undefined;
-  const contentType = response.headers.get('content-type') || '';
-
-  if (version) {
-    return { ok: true, url: apiUrl, version, status: response.status };
-  }
-
-  // Fallback for proxies stripping Flagsmith-Version: accept JSON 200/401/403 from DRF projects endpoint
-  if ((response.status === 200 || response.status === 401 || response.status === 403) && contentType.includes('application/json')) {
-    try {
-      const body: any = await response.json();
-      if (Array.isArray(body) || Array.isArray(body?.results) || typeof body?.detail === 'string') {
-        return { ok: true, url: apiUrl, status: response.status };
-      }
-    } catch {
-      // Non-JSON body
-    }
   }
 
   return {
     ok: false,
     url: apiUrl,
-    status: response.status,
-    reason: `Endpoint did not respond like a Flagsmith API (HTTP ${response.status}${contentType ? `, ${contentType.split(';')[0]}` : ''}).`,
+    reason: lastReason || `Could not reach ${apiUrl}.`,
   };
 }
 

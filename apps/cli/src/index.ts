@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createRequire } from 'node:module';
 import { Command } from 'commander';
 import pc from 'picocolors';
 import { applyCommand } from './commands/apply.js';
@@ -8,12 +9,15 @@ import { pullCommand } from './commands/pull.js';
 import { schemaCommand } from './commands/schema.js';
 import { validateCommand } from './commands/validate.js';
 
+const require = createRequire(import.meta.url);
+const pkg = require('../package.json') as { version: string };
+
 const program = new Command();
 
 program
   .name('fm')
   .description('Declarative GitOps and bi-directional synchronization CLI for Flagsmith')
-  .version('0.1.0');
+  .version(pkg.version, '-v, --version');
 
 // Global Options
 program
