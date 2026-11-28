@@ -141,24 +141,23 @@ export class FlagsmithApiClient {
   private baseUrl: string;
 
   constructor(options: FlagsmithClientOptions) {
-    if (!options.apiKey) {
+    if (!options.apiKey || !options.apiKey.trim()) {
       throw new Error('Flagsmith API Key is required.');
     }
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey.trim();
     this.baseUrl = normalizeFlagsmithApiUrl(options.baseUrl);
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}, overrideBaseUrl?: string): Promise<T> {
     const base = overrideBaseUrl || this.baseUrl;
     const url = `${base}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
-    
-    // Auth header: Flagsmith admin/master API keys typically accept 'Api-Key <key>'
-    // or 'Token <key>'. If the key already has a prefix, use it directly.
-    const authHeader = this.apiKey.includes(' ') 
-      ? this.apiKey 
-      : (this.apiKey.startsWith('ser.') || this.apiKey.length > 30 
-          ? `Api-Key ${this.apiKey}` 
-          : `Token ${this.apiKey}`);
+
+    // Organisation/Master API keys use `Api-Key <key>`; 40-char hex user session tokens use `Token <key>`.
+    const authHeader = this.apiKey.includes(' ')
+      ? this.apiKey
+      : (/^[0-9a-f]{40}$/i.test(this.apiKey)
+          ? `Token ${this.apiKey}`
+          : `Api-Key ${this.apiKey}`);
 
     const headers: Record<string, string> = {
       'Authorization': authHeader,
@@ -179,7 +178,14 @@ export class FlagsmithApiClient {
       } catch {
         errorBody = response.statusText;
       }
-      throw new Error(`Flagsmith API Error [${response.status} ${response.statusText}] at ${endpoint}: ${errorBody}`);
+      const sdkKeyHint =
+        response.status === 401 &&
+        !this.apiKey.includes('.') &&
+        !this.apiKey.includes(' ') &&
+        !/^[0-9a-f]{40}$/i.test(this.apiKey)
+          ? ' (Hint: Ensure this is an Organisation API Key from Organisation Settings -> API Keys, not a Client-side Environment SDK key.)'
+          : '';
+      throw new Error(`Flagsmith API Error [${response.status} ${response.statusText}] at ${endpoint}: ${errorBody}${sdkKeyHint}`);
     }
 
     if (response.status === 204) {
