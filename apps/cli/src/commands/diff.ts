@@ -25,7 +25,7 @@ export async function diffCommand(options: DiffCommandOptions = {}): Promise<voi
   }
 
   const manifest = manifestResult.data;
-  const client = getApiClient(options);
+  const client = await getApiClient(options);
 
   const projectId = await ensureProjectLinked(manifest, filePath, client);
 

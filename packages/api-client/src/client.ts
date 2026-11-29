@@ -150,7 +150,7 @@ export class FlagsmithApiClient {
 
   private async request<T>(endpoint: string, options: RequestInit = {}, overrideBaseUrl?: string): Promise<T> {
     const base = overrideBaseUrl || this.baseUrl;
-    const url = `${base}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    const ep = `${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
     // Organisation/Master API keys use `Api-Key <key>`; 40-char hex user session tokens use `Token <key>`.
     const authHeader = this.apiKey.includes(' ')
@@ -166,10 +166,49 @@ export class FlagsmithApiClient {
       ...((options.headers as Record<string, string>) || {}),
     };
 
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
+    // Build URL candidates: primary base, plus automatic 127.0.0.1 retry if `localhost` stalls/resets
+    // (common with Docker Desktop IPv6 ::1 forwarding and Gunicorn's short keep-alive timeout).
+    const basesToTry = [base];
+    try {
+      const parsed = new URL(base);
+      if (parsed.hostname.toLowerCase() === 'localhost') {
+        const ipv4 = new URL(base);
+        ipv4.hostname = '127.0.0.1';
+        basesToTry.push(ipv4.toString().replace(/\/+$/, ''));
+      }
+    } catch {
+      // ignore invalid URL
+    }
+
+    let response: Response | undefined;
+    let lastNetworkError: any;
+
+    for (let i = 0; i < basesToTry.length; i++) {
+      const targetBase = basesToTry[i];
+      const url = `${targetBase}${ep}`;
+      // Retry once on the same host if Gunicorn closed an idle keep-alive socket (UND_ERR_SOCKET / ECONNRESET)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          response = await fetch(url, {
+            ...options,
+            headers,
+          });
+          if (!overrideBaseUrl && targetBase !== this.baseUrl) {
+            this.baseUrl = targetBase;
+          }
+          break;
+        } catch (err: any) {
+          lastNetworkError = err;
+        }
+      }
+      if (response) break;
+    }
+
+    if (!response) {
+      const cause = lastNetworkError?.cause;
+      const detail = cause?.code || cause?.message || lastNetworkError?.message || 'network error';
+      throw new Error(`Flagsmith API request failed at ${ep}: ${detail}`);
+    }
 
     if (!response.ok) {
       let errorBody = '';

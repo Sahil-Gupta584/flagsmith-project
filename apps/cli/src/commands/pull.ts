@@ -16,7 +16,7 @@ export async function pullCommand(options: PullCommandOptions = {}): Promise<voi
   const filePath = options.file || 'flagsmith.yaml';
   console.log(pc.bold(`\nFetching remote state from Flagsmith API...`));
 
-  const client = getApiClient(options);
+  const client = await getApiClient(options);
   let projectId: number | undefined = options.projectId ? parseInt(options.projectId, 10) : undefined;
 
   // If projectId is not specified via CLI flag, try reading from existing flagsmith.yaml

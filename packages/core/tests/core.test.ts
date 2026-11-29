@@ -10,6 +10,7 @@ import {
   type FlagsManifest,
 } from '../src/index.js';
 import {
+  FlagsmithApiClient,
   normalizeFlagsmithApiUrl,
   pingFlagsmithApi,
   type Environment,
@@ -834,4 +835,33 @@ test('Env Helper - mergeEnvContent preserves unrelated vars and updates/appends 
     mergeEnvContent('', { FLAGSMITH_API_KEY: 'abc', FLAGSMITH_PROJECT_ID: '2' }),
     'FLAGSMITH_API_KEY=abc\nFLAGSMITH_PROJECT_ID=2\n'
   );
+});
+
+test('API Client - FlagsmithApiClient retries transient socket errors and falls back to 127.0.0.1 for localhost', async () => {
+  const originalFetch = globalThis.fetch;
+  const seenUrls: string[] = [];
+  try {
+    globalThis.fetch = async (input: any) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.includes('localhost')) {
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } });
+      }
+      return new Response(JSON.stringify([{ id: 1, name: 'cli' }]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const client = new FlagsmithApiClient({
+      apiKey: '8980bacaae337f66b38a06c65572d9f9273507a9',
+      baseUrl: 'http://localhost:8000',
+    });
+    const projects = await client.getProjects();
+    assert.equal(projects.length, 1);
+    assert.equal(projects[0].name, 'cli');
+    assert.ok(seenUrls.some((u) => u.startsWith('http://127.0.0.1:8000/api/v1/projects/')));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

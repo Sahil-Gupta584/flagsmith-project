@@ -29,7 +29,10 @@ export async function applyCommand(options: ApplyCommandOptions = {}): Promise<v
   }
 
   const manifest = manifestResult.data;
-  const client = getApiClient(options);
+  const client = await getApiClient({
+    ...options,
+    nonInteractive: Boolean(options.force || options.yes),
+  });
 
   const projectId = await ensureProjectLinked(manifest, filePath, client);
 

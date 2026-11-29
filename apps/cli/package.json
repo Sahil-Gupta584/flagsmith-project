@@ -1,6 +1,6 @@
 {
   "name": "@sahilgupta09/flagsmith",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "description": "Declarative GitOps and bi-directional synchronization CLI for Flagsmith",
   "bin": {
     "fm": "dist/index.js"

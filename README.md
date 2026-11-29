@@ -1,137 +1,91 @@
-# Flagsmith YAML (fm) 🚩
+# Flagsmith YAML (`fm`)
 
-> Declarative, Prisma/Drizzle-style bi-directional synchronization and drift-aware GitOps management for Flagsmith feature flags.
+Declarative, Prisma/Drizzle-style bi-directional sync and drift-aware GitOps for Flagsmith feature flags.
 
----
+## ⚡ Why `fm`
 
-## ⚡ The Problem & Philosophy
-
-* **Kubernetes GitOps (`kubectl apply`)** assumes Git is the absolute source of truth. If someone touches production directly, it wipes out their changes.
-* **In Feature Flagging, emergency UI toggles are legitimate business operations** (e.g. SREs flipping a kill-switch in the dashboard at 2:00 AM).
-* **Flagsmith YAML** brings the **Prisma / Drizzle CLI workflow** to Flagsmith:
-  1. `fm pull` introspects your remote Flagsmith project into a clean `flagsmith.yaml`.
-  2. `fm diff` previews changes and detects dashboard drift with colored terminal output.
-  3. `fm apply` safely reconciles desired state—previewing drift before overwriting!
+* **Dashboard toggles happen at 2:00 AM.** Instead of blindly overwriting production like `kubectl apply`, `fm` gives you a 2-way workflow:
+  1. `fm pull` — introspects a live Flagsmith project into `flagsmith.yaml`.
+  2. `fm diff` — previews local vs. remote drift before anything mutates.
+  3. `fm apply` — reconciles flags, environment overrides, multivariate splits, and experiment metrics (previewing drift before overwriting).
 
 ---
 
-## 📦 Monorepo Architecture (Turborepo + npm)
+## 🚀 Try the Demo Flow
 
-```text
-├── apps/
-│   └── cli/             # Interactive CLI tool ('fm' command)
-└── packages/
-    ├── api-client/      # Typed Flagsmith Management REST API client
-    ├── core/            # State reconciliation, Zod schema, YAML parser & drift engine
-    └── tsconfig/        # Shared TypeScript configurations
-```
-
----
-
-## 🚀 Quickstart
-
-### 1. Build the Monorepo
-```bash
-npm install
-npm run build
-```
-
-### 2. Run the Test Suite
-```bash
-npm run test
-```
-
-### 3. Initialize your Project
-```bash
-npm run fm -- init
-# Or link globally: npm link --workspace=apps/cli && fm init
-```
-This wizard provides two paths:
-1. **🚀 Start from a Starter Template (Offline / Zero API key needed)**:
-   Scaffold production-grade B2B SaaS, AI/LLM, or E-Commerce flag architectures directly into your repository.
-2. **🔗 Connect to a live Flagsmith project**:
-   Authenticate via API key (SaaS or Self-Hosted) to introspect live flags or bind a remote project.
-
-### 4. Self-Hosted Flagsmith Support (Quick Judge Test)
-This repository includes the official Flagsmith [`docker-compose.yml`](docker-compose.yml) (with Postgres + Experimentation enabled) so you can spin up a local open-source Flagsmith instance and test `fm` in minutes:
+Need a local Flagsmith instance? This repo includes Flagsmith's [`docker-compose.yml`](docker-compose.yml) (Postgres + API/UI + Experimentation).
 
 ```bash
-# 1. Start local Flagsmith OSS stack (UI + API on http://localhost:8000)
-docker compose up -d
-
-# 2. Open http://localhost:8000, create an account/project, and create an API key
-#    (Organisation Settings -> API Keys), then copy .env.example -> .env
-cp .env.example .env
+npm install -g @sahilgupta09/flagsmith
 ```
 
-Or run `fm init` interactively, select **Self-Hosted**, and enter `http://localhost:8000/api/v1`.
-`fm` automatically targets your local instance and falls back to v1 feature state endpoints if v2 versioning (`/__future__`) is unavailable.
+### 1. Generate a starter `flagsmith.yaml` (Terminal 1)
+```bash
+fm init
+```
+Select **Start from a Starter Template** and pick a template (B2B SaaS, AI/LLM, or E-Commerce).
 
-> **Relationship to Official Flagsmith CLI:** `fm` (`@sahilgupta09/flagsmith`) is a standalone declarative YAML & GitOps workflow (`init`, `pull`, `diff`, `apply`, schema validation, experiment metrics) built over Flagsmith's REST API, designed to complement—and optionally integrate into—the official open-source Flagsmith CLI.
+### 2. Start Self-Hosted Flagsmith (Terminal 2)
+```bash
+docker compose up
+```
+1. Open **`http://localhost:8000`** *(use Incognito if other `localhost` cookies trigger a 400 header-size error)* and create an account + project.
+2. Open **Organisation Settings → API Keys** (`http://localhost:8000/organisation/1/settings?tab=keys`) and create an **Organisation API Key** *(not an Environment SDK Key)*.
+
+### 3. Link & Push Flags Live (Back in Terminal 1)
+```bash
+fm apply
+```
+Because no `.env` credentials exist yet, `fm apply` will interactively ask for your **Organisation API Key**, let you pick **Self-Hosted** (`http://localhost:8000` — automatically normalized and pinged), save `.env`, bind your new project, and push all flags and metrics live. Refresh **`http://localhost:8000`** to see them in the dashboard.
+
+*(Prefer configuring `.env` manually? Copy [`.env.example`](.env.example) to `.env` before running `fm diff` / `fm apply`.)*
 
 ---
 
 ## 🛠 Commands
 
 ### `fm init`
-Interactive onboarding wizard with `@clack/prompts`. Allows zero-credential offline scaffolding from domain templates or live project introspection.
+Interactive setup wizard — scaffold a starter `flagsmith.yaml` or connect to Flagsmith Cloud / Self-Hosted to introspect existing flags.
 
 ### `fm pull`
-Reverse-sync live Flagsmith features, default values, and environment overrides directly into `flagsmith.yaml`.
+Reverse-sync live Flagsmith features, environment overrides, multivariate splits, and experiment metrics into `flagsmith.yaml`:
 ```bash
-npm run fm -- pull
+fm pull
 ```
 
 ### `fm diff` (alias: `fm status`)
-Performs 1-to-1 comparison between local `flagsmith.yaml` and live Flagsmith remote state. Highlights:
-- `+` Green: Flags to create
-- `~` Yellow: Flags/environment overrides to update
-- `-` Red: Flags to delete (present in Flagsmith dashboard, missing in local YAML)
+Compare `flagsmith.yaml` against live Flagsmith (`+` create, `~` update, `-` delete):
 ```bash
-npm run fm -- diff
-
-# Exclude missing flags from planned deletions
-npm run fm -- diff --no-prune
+fm diff
+fm diff --no-prune   # exclude remote-only flags from deletion
 ```
 
 ### `fm apply` (alias: `fm push`)
-Reconciles `flagsmith.yaml` to live Flagsmith project (1-to-1 mirror):
+Reconcile `flagsmith.yaml` with Flagsmith:
 ```bash
-# Preview changes safely without applying
-npm run fm -- apply --dry-run
-
-# Interactively review plan and confirm application (prompts before deletions)
-npm run fm -- apply
-
-# Auto-confirm without prompting (useful in CI/CD)
-npm run fm -- apply -y
-
-# Keep remote flags that are absent from YAML (do not delete)
-npm run fm -- apply --no-prune
+fm apply --dry-run   # preview without mutating
+fm apply             # review plan and confirm interactively
+fm apply -y          # auto-confirm (CI/CD)
+fm apply --no-prune  # keep remote flags absent from YAML
 ```
 
 ### `fm validate [file]`
-Offline syntax and semantic validation using Zod:
+Offline Zod validation for syntax, duplicate keys, and multivariate split rules:
 ```bash
-npm run fm -- validate flagsmith.yaml
+fm validate flagsmith.yaml
 ```
 
 ### `fm schema`
-Generate `flagsmith.schema.json` from the Zod manifest schema for IDE autocompletion:
+Generate `flagsmith.schema.json` for IDE autocompletion (`--print` writes to stdout):
 ```bash
-npm run fm -- schema
-
-# Print to stdout instead
-npm run fm -- schema --print
+fm schema
 ```
-Add the generated schema to your YAML for autocomplete:
 ```yaml
 # yaml-language-server: $schema=./flagsmith.schema.json
 ```
-
-The schema is also served directly from this repository:
-```
-https://cdn.jsdelivr.net/gh/Sahil-Gupta584/flagsmith-project@main/flagsmith.schema.json
+Or reference the hosted schema directly:
+```yaml
+# yaml-language-server: $schema=https://cdn.jsdelivr.net/gh/Sahil-Gupta584/flagsmith-project@main/flagsmith.schema.json
 ```
 
 ---
@@ -176,42 +130,13 @@ flags:
         enabled: true
 ```
 
-### How environment overrides work
+### Environment Overrides
+* `name` must match the Flagsmith environment name (case-sensitive).
+* `value` is optional; if omitted, it inherits the flag's root `value`.
+* For multivariate flags, root `value` is the control arm and environment `value` overrides the control per environment.
 
-`environments` is a list, and each item targets one environment by name:
-
-```yaml
-environments:
-  - name: development     # must match the Flagsmith environment name exactly
-    enabled: true
-  - name: production
-    enabled: false
-    value: "custom-production-value"
-```
-
-- `name` selects the environment. Names are case-sensitive.
-- `enabled` controls whether the flag is on in that environment.
-- `value` is optional. If omitted, the environment inherits the flag's root `value`. Set it only when that environment needs a different value.
-
-For multivariate flags, the root `value` is the control arm. Environment values override the control in that environment; experiment variants and their traffic split remain feature-level. Duplicate environment names in one flag are rejected.
-
-### How multivariate experiments work
-
-The root `value` is the **control**. `variants` contains only the **challengers**:
-
-```yaml
-- key: hero_button_color
-  type: MULTIVARIATE
-  value: "blue"                 # control
-  variants:
-    - value: "green"            # challenger
-      percentage: 50
-```
-
-The challenger gets 50%, so the control receives the remaining 50%.
-
-With two challengers:
-
+### Multivariate Experiments
+Root `value` is the **control**; `variants` lists only **challengers** (percentages must total **100% or less**, remainder goes to control):
 ```yaml
   value: "control"
   variants:
@@ -222,5 +147,23 @@ With two challengers:
 # control receives 40%
 ```
 
-Variant percentages must total **100% or less**. The control is not listed in `variants`; repeating the control value there is rejected.
+---
 
+## 📦 Monorepo & Development
+
+```text
+├── apps/cli/             # CLI binary (`fm`, bundled via tsup)
+└── packages/
+    ├── api-client/       # Flagsmith REST client (Cloud & Self-Hosted, v1 fallback)
+    ├── core/             # Zod schema, YAML parser/serializer, .env helper & reconciler
+    └── tsconfig/         # Shared TypeScript configs
+```
+
+```bash
+npm install
+npm run build
+npm test
+npm run fm -- init        # run CLI directly from source
+```
+
+> **Official Flagsmith CLI Note:** `fm` (`@sahilgupta09/flagsmith`) is a standalone declarative YAML & GitOps workflow built over Flagsmith's REST API, designed to complement—and optionally integrate into—the official open-source Flagsmith CLI.
