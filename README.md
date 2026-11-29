@@ -19,24 +19,24 @@ Need a local Flagsmith instance? This repo includes Flagsmith's [`docker-compose
 npm install -g @sahilgupta09/flagsmith
 ```
 
-### 1. Generate a starter `flagsmith.yaml` (Terminal 1)
-```bash
-fm init
-```
-Select **Start from a Starter Template** and pick a template (B2B SaaS, AI/LLM, or E-Commerce).
-
-### 2. Start Self-Hosted Flagsmith (Terminal 2)
+### 1. Start Self-Hosted Flagsmith (Terminal 1)
 ```bash
 docker compose up
 ```
 1. Open **`http://localhost:8000`** *(use Incognito if other `localhost` cookies trigger a 400 header-size error)* and create an account + project.
-2. Open **Organisation Settings → API Keys** (`http://localhost:8000/organisation/1/settings?tab=keys`) and create an **Organisation API Key** *(not an Environment SDK Key)*.
+2. Copy an Admin/API key from **Account Settings → API Keys** (`http://localhost:8000/account`) or **Organisation Settings → API Keys** (`http://localhost:8000/organisation/1/settings?tab=keys`) *(not Environment SDK Keys)*.
 
-### 3. Link & Push Flags Live (Back in Terminal 1)
+### 2. Generate a starter `flagsmith.yaml` (Terminal 2)
+```bash
+fm init
+```
+Choose **Start from a Starter Template** (e.g., B2B SaaS, AI/LLM, or E-Commerce) — or **Connect to a live Flagsmith project** directly with your key and `http://localhost:8000`.
+
+### 3. Link & Push Flags Live (Terminal 2)
 ```bash
 fm apply
 ```
-Because no `.env` credentials exist yet, `fm apply` will interactively ask for your **Organisation API Key**, let you pick **Self-Hosted** (`http://localhost:8000` — automatically normalized and pinged), save `.env`, bind your new project, and push all flags and metrics live. Refresh **`http://localhost:8000`** to see them in the dashboard.
+If `.env` doesn't have credentials yet, `fm apply` asks for your API key, lets you pick **Self-Hosted** (`http://localhost:8000` — automatically normalized and pinged), saves `.env`, binds your project, and pushes all flags and metrics live. Refresh **`http://localhost:8000`** to see them in the dashboard.
 
 *(Prefer configuring `.env` manually? Copy [`.env.example`](.env.example) to `.env` before running `fm diff` / `fm apply`.)*
 
